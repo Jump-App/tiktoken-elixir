@@ -7,6 +7,10 @@ on:
     tags:
       - '*'
 
+# Every job starts read-only. Only publish_release can write to the repository.
+permissions:
+  contents: read
+
 jobs:
   build_release:
     name: NIF ${{ matrix.nif }} - ${{ matrix.job.target }} (${{ matrix.job.os }})
@@ -14,22 +18,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        nif: ["2.16", "2.15"]
+        # Keep in step with :nif_versions and :targets in lib/tiktoken/native.ex.
+        nif: ["2.15"]
         job:
-          - { target: arm-unknown-linux-gnueabihf , os: ubuntu-22.04 , use-cross: true }
-          - { target: aarch64-unknown-linux-gnu   , os: ubuntu-22.04 , use-cross: true }
-          - { target: aarch64-unknown-linux-musl  , os: ubuntu-22.04 , use-cross: true }
-          - { target: aarch64-apple-darwin        , os: macos-15      }
-          - { target: riscv64gc-unknown-linux-gnu , os: ubuntu-22.04 , use-cross: true }
-          - { target: x86_64-apple-darwin         , os: macos-15      }
-          - { target: x86_64-unknown-linux-gnu    , os: ubuntu-22.04  }
-          - { target: x86_64-unknown-linux-musl   , os: ubuntu-22.04 , use-cross: true }
-          - { target: x86_64-pc-windows-gnu       , os: windows-2022  }
-          - { target: x86_64-pc-windows-msvc      , os: windows-2022  }
+          - { target: aarch64-apple-darwin      , os: macos-15      }
+          - { target: aarch64-unknown-linux-gnu , os: ubuntu-22.04 , use-cross: true }
+          - { target: x86_64-apple-darwin       , os: macos-15      }
+          - { target: x86_64-unknown-linux-gnu  , os: ubuntu-22.04  }
 
     steps:
     - name: Checkout source code
-      uses: actions/checkout@v3
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Extract project version
       shell: bash
@@ -37,15 +38,18 @@ jobs:
         # Get the project version from mix.exs
         echo "PROJECT_VERSION=$(sed -n 's/^  @version "\(.*\)"/\1/p' mix.exs | head -n1)" >> $GITHUB_ENV
 
+    # The runner images ship rustup, so no third-party action is needed here.
     - name: Install Rust toolchain
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        toolchain: stable
-        target: ${{ matrix.job.target }}
+      shell: bash
+      env:
+        TARGET: ${{ matrix.job.target }}
+      run: |
+        rustup toolchain install stable --profile minimal --target "$TARGET"
+        rustup default stable
 
     - name: Build the project
       id: build-crate
-      uses: philss/rustler-precompiled-action@v1.1.4
+      uses: philss/rustler-precompiled-action@67ed0cc2d6a423e4c4cd9ad651dcc6c90f802cdb # v1.1.5
       with:
         project-name: tiktoken
         project-version: ${{ env.PROJECT_VERSION }}
@@ -53,16 +57,61 @@ jobs:
         nif-version: ${{ matrix.nif }}
         use-cross: ${{ matrix.job.use-cross }}
         project-dir: "native/tiktoken"
+        cargo-args: "--locked"
 
     - name: Artifact upload
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ steps.build-crate.outputs.file-name }}
         path: ${{ steps.build-crate.outputs.file-path }}
+        if-no-files-found: error
 
-    - name: Publish archives and packages
-      uses: softprops/action-gh-release@v1
+  # Runs only when every build succeeds, so a tag never gets a partial release.
+  publish_release:
+    name: Publish release
+    needs: build_release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # create the release and upload the NIFs
+
+    steps:
+    - name: Checkout source code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        files: |
-          ${{ steps.build-crate.outputs.file-path }}
-      if: startsWith(github.ref, 'refs/tags/')
+        persist-credentials: false
+
+    - name: Check the tag matches the version in mix.exs
+      shell: bash
+      run: |
+        version=$(sed -n 's/^  @version "\(.*\)"/\1/p' mix.exs | head -n1)
+        # lib/tiktoken/native.ex downloads from releases/download/v<version>.
+        if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+          echo "::error::Tag $GITHUB_REF_NAME does not match v$version from mix.exs."
+          exit 1
+        fi
+
+    - name: Download build artifacts
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        path: dist
+        merge-multiple: true
+
+    - name: Write SHA256SUMS
+      shell: bash
+      working-directory: dist
+      run: |
+        sha256sum *.tar.gz > SHA256SUMS
+        cat SHA256SUMS
+
+    # The runner's own gh CLI, so no third-party action holds the write token.
+    - name: Publish archives and packages
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release create "$GITHUB_REF_NAME" dist/* \
+          --repo "$GITHUB_REPOSITORY" \
+          --title "$GITHUB_REF_NAME" \
+          --notes "Built by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+          --verify-tag

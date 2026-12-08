@@ -25,7 +25,6 @@ tiktoken-*.tar
 # Temporary files, for example, from tests.
 /tmp/
 
-checksum-*
 tiktoken-*
 
 priv/native/libtiktoken.so

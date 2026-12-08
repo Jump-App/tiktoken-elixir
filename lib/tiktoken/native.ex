@@ -8,7 +8,15 @@ defmodule Tiktoken.Native do
     otp_app: :tiktoken,
     crate: "tiktoken",
     base_url: "#{url}/releases/download/v#{version}",
-    version: version
+    version: version,
+    # Keep in step with the build matrix in .github/workflows/release.yml.
+    nif_versions: ["2.15"],
+    targets: ~w(
+      aarch64-apple-darwin
+      aarch64-unknown-linux-gnu
+      x86_64-apple-darwin
+      x86_64-unknown-linux-gnu
+    )
 
   def encoding_for_model(_model), do: err()
 
