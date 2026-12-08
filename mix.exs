@@ -1,8 +1,8 @@
 defmodule Tiktoken.MixProject do
   use Mix.Project
 
-  @version "0.4.2"
-  @url "https://github.com/connorjacobsen/tiktoken-elixir"
+  @version "0.4.2-jump.1"
+  @url "https://github.com/Jump-App/tiktoken-elixir"
 
   def project do
     [
@@ -31,7 +31,7 @@ defmodule Tiktoken.MixProject do
   defp deps do
     [
       {:ex_doc, "~> 0.27", only: :dev, runtime: false},
-      {:rustler, "~> 0.36.0"},
+      {:rustler, "~> 0.38.0"},
       {:rustler_precompiled, "~> 0.8"}
     ]
   end
@@ -42,7 +42,7 @@ defmodule Tiktoken.MixProject do
     [
       files: ~w(lib .formatter.exs mix.exs README* LICENSE* native checksum-*.exs),
       licenses: ["MIT"],
-      links: %{"GitHub" => "https://github.com/connorjacobsen/tiktoken-elixir"}
+      links: %{"GitHub" => @url}
     ]
   end
 
